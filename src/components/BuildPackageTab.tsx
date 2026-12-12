@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   FolderArchive,
+  GitBranch,
   Loader2,
 } from 'lucide-react';
 import { ApkProjectConfig } from '../types/project';
@@ -12,6 +16,11 @@ import {
   createAndroidProjectZip,
   generateAndroidProjectFiles,
 } from '../utils/androidProjectGenerator';
+import { isValidGasExecUrl } from '../utils/gasPatcher';
+import {
+  GitHubPushResult,
+  pushAndroidProjectToGitHub,
+} from '../utils/githubPublisher';
 
 interface BuildPackageTabProps {
   config: ApkProjectConfig;
@@ -26,8 +35,16 @@ export function BuildPackageTab({ config }: BuildPackageTabProps) {
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
 
+  const [repoInput, setRepoInput] = useState('');
+  const [githubToken, setGithubToken] = useState('');
+  const [pushingGithub, setPushingGithub] = useState(false);
+  const [pushStatus, setPushStatus] = useState('');
+  const [pushError, setPushError] = useState<string | null>(null);
+  const [pushResult, setPushResult] = useState<GitHubPushResult | null>(null);
+
   const activeFile =
     files.find((f) => f.path === selectedPath) || files[0];
+  const hasValidExecUrl = isValidGasExecUrl(config.gasExecUrl);
 
   const handleDownloadZip = async () => {
     setDownloadingZip(true);
@@ -53,6 +70,31 @@ export function BuildPackageTab({ config }: BuildPackageTabProps) {
       );
     } finally {
       setDownloadingZip(false);
+    }
+  };
+
+  const handlePushToGitHub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPushingGithub(true);
+    setPushError(null);
+    setPushResult(null);
+    setPushStatus('Menghubungkan ke GitHub...');
+    try {
+      const result = await pushAndroidProjectToGitHub({
+        repoInput,
+        token: githubToken,
+        config,
+        onProgress: setPushStatus,
+      });
+      setPushResult(result);
+      setPushStatus('');
+    } catch (err) {
+      setPushError(
+        err instanceof Error ? err.message : 'Gagal mengirim proyek ke GitHub.'
+      );
+      setPushStatus('');
+    } finally {
+      setPushingGithub(false);
     }
   };
 
@@ -88,6 +130,17 @@ export function BuildPackageTab({ config }: BuildPackageTabProps) {
 
   return (
     <div className="space-y-6">
+      {!hasValidExecUrl && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900 leading-relaxed">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <div>
+            <strong className="font-semibold">URL Apps Script (/exec) belum diisi.</strong>{' '}
+            APK tetap bisa di-build, tetapi data sekolah tidak akan tersambung ke Google Sheets sebelum Anda mengisi URL{' '}
+            <code className="font-mono">/exec</code> di tab <strong>Konfigurasi</strong>.
+          </div>
+        </div>
+      )}
+
       {/* Banner Aksi Utama: Unduh Proyek Siap Build */}
       <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="space-y-1.5 max-w-2xl">
@@ -131,29 +184,137 @@ export function BuildPackageTab({ config }: BuildPackageTabProps) {
         </button>
       </section>
 
-      {/* Panduan 3 Langkah Khusus HP Android */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-5">
-        <h3 className="text-sm font-semibold text-slate-900 mb-3">
-          Cara Build Jadi File .APK Langsung dari HP Android
+      {/* Cara 1 (Paling Praktis di HP): Kirim Langsung ke GitHub via API */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="border-b border-slate-100 pb-3.5 space-y-1">
+          <h3 className="text-base font-semibold text-slate-900">
+            Kirim Langsung ke GitHub dari HP (Otomatis Build APK)
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Mengunggah file ZIP langsung ke GitHub lewat browser HP sering gagal karena GitHub tidak mengekstrak ZIP dan folder tersembunyi{' '}
+            <code className="font-mono text-slate-800">.github</code> tidak ikut terunggah. Gunakan form ini untuk mengirim seluruh folder proyek langsung ke repository Anda.
+          </p>
+        </div>
+
+        <form onSubmit={handlePushToGitHub} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-5 space-y-1.5">
+            <label htmlFor="gh-repo" className="block text-xs font-medium text-slate-700">
+              Repository GitHub Tujuan
+            </label>
+            <input
+              id="gh-repo"
+              type="text"
+              value={repoInput}
+              onChange={(e) => setRepoInput(e.target.value)}
+              placeholder="username/ramadhan-hebat-apk atau URL repo"
+              className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            />
+          </div>
+
+          <div className="md:col-span-4 space-y-1.5">
+            <label htmlFor="gh-token" className="block text-xs font-medium text-slate-700">
+              GitHub Personal Access Token
+            </label>
+            <input
+              id="gh-token"
+              type="password"
+              value={githubToken}
+              onChange={(e) => setGithubToken(e.target.value)}
+              placeholder="ghp_xxxxxxxxxxxx"
+              autoComplete="off"
+              className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            />
+          </div>
+
+          <div className="md:col-span-3">
+            <button
+              type="submit"
+              disabled={pushingGithub}
+              className="w-full min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded-xl flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+            >
+              {pushingGithub ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  <span>Mengirim...</span>
+                </>
+              ) : (
+                <>
+                  <GitBranch className="w-4 h-4" aria-hidden="true" />
+                  <span>Kirim &amp; Build APK</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+
+        <p className="text-xs text-slate-500 leading-relaxed">
+          Cara buat token: buka{' '}
+          <a
+            href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=GAS2APK-Builder"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-teal-800 underline font-medium"
+          >
+            github.com/settings/tokens
+          </a>{' '}
+          (Tokens classic) &rarr; pastikan centang <strong>repo</strong> dan <strong>workflow</strong> &rarr; <em>Generate token</em>. Token hanya dipakai di browser saat ini dan tidak disimpan.
+        </p>
+
+        {pushStatus && (
+          <p className="text-xs font-medium text-teal-800">{pushStatus}</p>
+        )}
+
+        {pushError && (
+          <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 leading-relaxed">
+            {pushError}
+          </div>
+        )}
+
+        {pushResult && (
+          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs text-emerald-950 leading-relaxed">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <strong>Berhasil! {pushResult.fileCount} file</strong> sudah masuk ke{' '}
+                <code className="font-mono">{pushResult.repoFullName}</code> (branch{' '}
+                <code className="font-mono">{pushResult.branch}</code>). Tunggu ±2–3 menit di tab Actions lalu unduh file APK di bagian <strong>Artifacts</strong>.
+              </div>
+            </div>
+            <a
+              href={pushResult.actionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <span>Buka GitHub Actions</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
+          </div>
+        )}
+      </section>
+
+      {/* Panduan 3 Langkah Manual & Penjelasan Kesalahan Umum */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-900">
+          Catatan Penting Jika Upload Manual ke GitHub
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-slate-600 leading-relaxed">
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1">
-            <p className="font-semibold text-slate-900">01. Buat Repository GitHub</p>
+            <p className="font-semibold text-slate-900">01. Publish Web Bukan APK</p>
             <p>
-              Buka <strong>github.com</strong> di Chrome HP, buat repository baru (misal{' '}
-              <code className="font-mono text-slate-800">ramadhan-hebat-apk</code>).
+              Tombol Publish di AI Studio hanya menerbitkan halaman web pembuat proyek ini. File <code className="font-mono text-slate-800">.apk</code> tetap harus di-build lewat tab <strong>Actions</strong> di GitHub.
             </p>
           </div>
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1">
-            <p className="font-semibold text-slate-900">02. Masukkan File Proyek</p>
+            <p className="font-semibold text-slate-900">02. Jangan Upload .ZIP Mentah</p>
             <p>
-              Ekstrak ZIP di HP lalu unggah isinya lewat menu <strong>Add file &rarr; Upload files</strong>, atau buat file satu per satu dari daftar di bawah.
+              GitHub tidak mengekstrak <code className="font-mono text-slate-800">.zip</code> secara otomatis. Gunakan tombol <strong>Kirim &amp; Build APK</strong> di atas agar seluruh folder dan <code className="font-mono text-slate-800">.github/workflows</code> masuk utuh.
             </p>
           </div>
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1">
-            <p className="font-semibold text-slate-900">03. Unduh &amp; Instal APK</p>
+            <p className="font-semibold text-slate-900">03. Unduh Hasil di Artifacts</p>
             <p>
-              Buka tab <strong>Actions</strong>, tunggu centang hijau (±2–3 menit), gulir ke <strong>Artifacts</strong>, unduh ZIP-nya lalu ekstrak &amp; instal{' '}
+              Setelah workflow di tab <strong>Actions</strong> selesai (centang hijau), buka detailnya, gulir ke bawah ke <strong>Artifacts</strong>, unduh lalu ekstrak untuk mendapatkan{' '}
               <code className="font-mono text-slate-800">app-debug.apk</code>.
             </p>
           </div>

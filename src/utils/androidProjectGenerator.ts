@@ -16,8 +16,19 @@ function escapeKotlinString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
+function sanitizePackageId(value: string): string {
+  const cleaned = value
+    .trim()
+    .toLowerCase()
+    .split('.')
+    .map((seg) => seg.replace(/[^a-z0-9_]/g, '').replace(/^[0-9]+/, ''))
+    .filter(Boolean);
+  if (cleaned.length < 2) return 'com.sekolah.ramadhanhebat';
+  return cleaned.join('.');
+}
+
 export function generateAndroidProjectFiles(config: ApkProjectConfig): GeneratedFile[] {
-  const pkg = config.packageId.trim() || 'com.sekolah.ramadhanhebat';
+  const pkg = sanitizePackageId(config.packageId || 'com.sekolah.ramadhanhebat');
   const pkgPath = pkg.replace(/\./g, '/');
   const appName = config.appName.trim() || 'Ramadhan Hebat SD';
   const versionName = config.versionName.trim() || '1.0';
@@ -434,19 +445,23 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload File APK
         uses: actions/upload-artifact@v4
         with:
           name: ${artifactName}
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
 `,
   });
 
@@ -459,7 +474,7 @@ jobs:
 Dibuat untuk dijalankan langsung di **GitHub Actions** tanpa memerlukan laptop atau Android Studio.
 
 ## Langkah Build APK dari HP Android
-1. Pastikan seluruh isi folder ini (termasuk folder \`.github/workflows/build-apk.yml\`) sudah terunggah ke repository GitHub Anda.
+1. Pastikan seluruh isi folder ini (termasuk folder \`.github/workflows/build-apk.yml\`) sudah berada di repository GitHub Anda (tidak masih berbentuk file \`.zip\`).
 2. Buka tab **Actions** di repository GitHub Anda.
 3. Tunggu ±2–3 menit sampai build berstatus centang hijau (**Success**).
 4. Buka detail build tersebut, gulir ke bagian **Artifacts**, lalu unduh **${artifactName}**.
@@ -470,15 +485,9 @@ Dibuat untuk dijalankan langsung di **GitHub Actions** tanpa memerlukan laptop a
   return files;
 }
 
-export async function createAndroidProjectZip(config: ApkProjectConfig): Promise<Blob> {
-  const zip = new JSZip();
-  const files = generateAndroidProjectFiles(config);
-
-  for (const file of files) {
-    zip.file(file.path, file.content);
-  }
-
-  // Generate launcher icons in all standard Android mipmap densities
+export async function generateAndroidIconAssets(
+  config: ApkProjectConfig
+): Promise<Array<{ path: string; blob: Blob }>> {
   const densities: Array<{ folder: string; size: number }> = [
     { folder: 'mipmap-mdpi', size: 48 },
     { folder: 'mipmap-hdpi', size: 72 },
@@ -487,16 +496,34 @@ export async function createAndroidProjectZip(config: ApkProjectConfig): Promise
     { folder: 'mipmap-xxxhdpi', size: 192 },
   ];
 
-  await Promise.all(
+  const assets = await Promise.all(
     densities.flatMap(({ folder, size }) => [
-      generateIconPngBlob(config.icon, size, false).then((blob) => {
-        zip.file(`app/src/main/res/${folder}/ic_launcher.png`, blob);
-      }),
-      generateIconPngBlob(config.icon, size, true).then((blob) => {
-        zip.file(`app/src/main/res/${folder}/ic_launcher_round.png`, blob);
-      }),
+      generateIconPngBlob(config.icon, size, false).then((blob) => ({
+        path: `app/src/main/res/${folder}/ic_launcher.png`,
+        blob,
+      })),
+      generateIconPngBlob(config.icon, size, true).then((blob) => ({
+        path: `app/src/main/res/${folder}/ic_launcher_round.png`,
+        blob,
+      })),
     ])
   );
+
+  return assets;
+}
+
+export async function createAndroidProjectZip(config: ApkProjectConfig): Promise<Blob> {
+  const zip = new JSZip();
+  const files = generateAndroidProjectFiles(config);
+
+  for (const file of files) {
+    zip.file(file.path, file.content);
+  }
+
+  const icons = await generateAndroidIconAssets(config);
+  for (const icon of icons) {
+    zip.file(icon.path, icon.blob);
+  }
 
   return zip.generateAsync({ type: 'blob' });
 }
