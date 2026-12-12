@@ -1,0 +1,6 @@
+{
+  "name": "GAS2APK Studio",
+  "description": "Konverter Google Apps Script menjadi proyek APK Android Hybrid siap build lewat GitHub Actions langsung dari HP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
